@@ -36,6 +36,7 @@ permissions: {}
 concurrency:
   group: publish-nuget
   cancel-in-progress: false
+  queue: max # Keep every pending release instead of replacing it with a newer run.
 
 env:
   PACKAGE_IDS: Microsoft.Coyote.Core,Microsoft.Coyote.Actors,Microsoft.Coyote.Test,Microsoft.Coyote,Microsoft.Coyote.Tool,Microsoft.Coyote.CLI
@@ -49,6 +50,7 @@ jobs:
     outputs:
       release_id: ${{ steps.validate.outputs.release_id }}
       tag: ${{ steps.validate.outputs.tag }}
+      manifest_sha256: ${{ steps.validate.outputs.manifest_sha256 }}
     steps:
       - name: Validate release
         id: validate
@@ -88,9 +90,10 @@ jobs:
 
           $asset = $release.assets | Where-Object name -eq 'publish-manifest.json'
           $headers = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/octet-stream' }
-          $manifest = (Invoke-WebRequest -Uri $asset.url -Headers $headers).Content
-          if ($manifest -is [byte[]]) { $manifest = [Text.Encoding]::UTF8.GetString($manifest) }
-          $manifest = $manifest | ConvertFrom-Json
+          $manifestPath = Join-Path $env:RUNNER_TEMP 'publish-manifest.json'
+          Invoke-WebRequest -Uri $asset.url -Headers $headers -OutFile $manifestPath
+          $manifestSha256 = (Get-FileHash -Algorithm SHA256 $manifestPath).Hash
+          $manifest = Get-Content $manifestPath -Raw | ConvertFrom-Json
           if ($manifest.version -ne $version) { throw "The manifest version $($manifest.version) does not match $tag." }
           if ((@($manifest.packages.id | Sort-Object) -join '|') -ne (@($ids | Sort-Object) -join '|')) {
             throw "The manifest does not list exactly the expected package IDs."
@@ -110,6 +113,7 @@ jobs:
           Write-Host "Validated release $tag ($($release.id)) from Azure DevOps build $($manifest.buildId), commit $commit."
           "release_id=$($release.id)" >> $env:GITHUB_OUTPUT
           "tag=$tag" >> $env:GITHUB_OUTPUT
+          "manifest_sha256=$manifestSha256" >> $env:GITHUB_OUTPUT
 
   publish:
     name: Publish ${{ needs.validate.outputs.tag }}
@@ -127,6 +131,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_ID: ${{ needs.validate.outputs.release_id }}
+          VALIDATED_MANIFEST_SHA256: ${{ needs.validate.outputs.manifest_sha256 }}
         run: |
           $ErrorActionPreference = 'Stop'
           $release = gh api "repos/$env:GITHUB_REPOSITORY/releases/$env:RELEASE_ID" | ConvertFrom-Json
@@ -137,6 +142,12 @@ jobs:
           foreach ($asset in $release.assets) {
             Write-Host "Downloading $($asset.name)"
             Invoke-WebRequest -Uri $asset.url -Headers $headers -OutFile (Join-Path $packageDir $asset.name)
+          }
+
+          # The release assets can change while approval is pending; only use the validated manifest.
+          $manifestSha256 = (Get-FileHash -Algorithm SHA256 (Join-Path $packageDir 'publish-manifest.json')).Hash
+          if (-not $env:VALIDATED_MANIFEST_SHA256 -or $manifestSha256 -ne $env:VALIDATED_MANIFEST_SHA256) {
+            throw "publish-manifest.json changed after validation (expected $env:VALIDATED_MANIFEST_SHA256, found $manifestSha256)."
           }
 
       - name: Verify packages
@@ -211,7 +222,8 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           foreach ($name in $env:PACKAGES -split ',') {
-            dotnet nuget push (Join-Path $env:RUNNER_TEMP "packages/$name") --api-key $env:NUGET_API_KEY --source https://api.nuget.org/v3/index.json
+            # A retry can push a version that NuGet.org accepted but has not indexed yet.
+            dotnet nuget push (Join-Path $env:RUNNER_TEMP "packages/$name") --api-key $env:NUGET_API_KEY --source https://api.nuget.org/v3/index.json --skip-duplicate
             if ($LASTEXITCODE) { throw "Failed to push $name." }
           }
 

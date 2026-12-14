@@ -1,0 +1,319 @@
+# Copyright (c) Microsoft Corporation.
+# Licensed under the MIT License.
+
+# Pushes the signed Coyote NuGet packages attached to a published release to NuGet.org and GitHub Packages.
+#
+# The Azure DevOps Coyote-Build-Release pipeline builds, tests, and signs the packages, and attaches
+# them with publish-manifest.json to a draft release. Publishing that release runs this workflow. It
+# verifies the packages and pushes them to NuGet.org with Trusted Publishing. Run it manually with the
+# release tag to retry. Versions that already exist on NuGet.org are never pushed again.
+# GitHub Packages receives the same files, without rebuilding or resigning. Existing versions are
+# accepted only if their downloaded SHA-256 matches the release manifest; conflicts fail the run.
+#
+# One-time setup:
+# - NuGet.org Trusted Publishing policy owned by the NuGet.org 'coyote' account: GitHub repository
+#   microsoft/coyote, workflow publish-nuget.yml, environment nuget.
+# - GitHub environment 'nuget' with required reviewers, limited to main and 'v*' tags.
+# - Repository variable NUGET_USER set to the NuGet.org profile name that created the policy.
+# - Each existing GitHub NuGet package must grant microsoft/coyote Write access under Manage Actions
+#   access (or inherit it from this repository). Organization policy must allow package publication.
+#   New packages default to private; set their visibility in package settings if required.
+
+name: Publish NuGet packages
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Tag of the published release to push to NuGet.org and GitHub Packages (for example, v1.8.0)
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: publish-nuget
+  cancel-in-progress: false
+  queue: max # Keep every pending release instead of replacing it with a newer run.
+
+env:
+  PACKAGE_IDS: Microsoft.Coyote.Core,Microsoft.Coyote.Actors,Microsoft.Coyote.Test,Microsoft.Coyote,Microsoft.Coyote.Tool,Microsoft.Coyote.CLI
+
+jobs:
+  validate:
+    name: Validate release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      release_id: ${{ steps.validate.outputs.release_id }}
+      tag: ${{ steps.validate.outputs.tag }}
+      manifest_sha256: ${{ steps.validate.outputs.manifest_sha256 }}
+    steps:
+      - name: Validate release
+        id: validate
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUESTED_TAG: ${{ github.event_name == 'release' && github.event.release.tag_name || inputs.tag }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $repo = $env:GITHUB_REPOSITORY
+          $tag = $env:REQUESTED_TAG
+
+          if ($tag -notmatch '^v(?<version>\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?)$') {
+            $message = "Release tag '$tag' is not a Coyote release version."
+            if ($env:GITHUB_EVENT_NAME -eq 'release') {
+              Write-Host "Skipping: $message"
+              exit 0
+            }
+            throw $message
+          }
+          $version = $Matches.version
+
+          $release = gh api "repos/$repo/releases/tags/$tag" | ConvertFrom-Json
+          if ($LASTEXITCODE) { throw "Failed to find a published release with tag '$tag'." }
+          if ($release.draft) { throw "Release $tag is a draft." }
+
+          $ids = $env:PACKAGE_IDS -split ','
+          $expected = @($ids | ForEach-Object { "$_.$version.nupkg" }) + 'publish-manifest.json' | Sort-Object
+          $actual = @($release.assets | ForEach-Object name | Sort-Object)
+          if (($expected -join '|') -ne ($actual -join '|')) {
+            throw "$tag must contain exactly $($expected -join ', ') (found: $($actual -join ', '))."
+          }
+          if ($release.assets | Where-Object { $_.state -ne 'uploaded' }) {
+            throw "Asset uploads for $tag are not complete."
+          }
+
+          $asset = $release.assets | Where-Object name -eq 'publish-manifest.json'
+          $headers = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/octet-stream' }
+          $manifestPath = Join-Path $env:RUNNER_TEMP 'publish-manifest.json'
+          Invoke-WebRequest -Uri $asset.url -Headers $headers -OutFile $manifestPath
+          $manifestSha256 = (Get-FileHash -Algorithm SHA256 $manifestPath).Hash
+          $manifest = Get-Content $manifestPath -Raw | ConvertFrom-Json
+          if ($manifest.version -ne $version) { throw "The manifest version $($manifest.version) does not match $tag." }
+          if ((@($manifest.packages.id | Sort-Object) -join '|') -ne (@($ids | Sort-Object) -join '|')) {
+            throw "The manifest does not list exactly the expected package IDs."
+          }
+
+          $commit = gh api "repos/$repo/commits/$tag" --jq .sha
+          if ($LASTEXITCODE) { throw "Failed to resolve the commit of $tag." }
+          if ($commit -ne $manifest.commit) {
+            throw "Tag $tag points to $commit, but the packages were built from $($manifest.commit)."
+          }
+          $comparison = gh api "repos/$repo/compare/$commit...$env:DEFAULT_BRANCH" | ConvertFrom-Json
+          if ($LASTEXITCODE) { throw 'Failed to check the release commit.' }
+          if ($comparison.status -notin 'ahead', 'identical') {
+            throw "Release tag '$tag' is not on $env:DEFAULT_BRANCH."
+          }
+
+          Write-Host "Validated release $tag ($($release.id)) from Azure DevOps build $($manifest.buildId), commit $commit."
+          "release_id=$($release.id)" >> $env:GITHUB_OUTPUT
+          "tag=$tag" >> $env:GITHUB_OUTPUT
+          "manifest_sha256=$manifestSha256" >> $env:GITHUB_OUTPUT
+
+  publish:
+    name: Publish ${{ needs.validate.outputs.tag }}
+    needs: validate
+    if: needs.validate.outputs.release_id != ''
+    runs-on: windows-latest
+    environment: nuget
+    permissions:
+      contents: read
+      id-token: write # Required for NuGet.org Trusted Publishing.
+      packages: write # Required to publish and read back GitHub Packages with GITHUB_TOKEN.
+    steps:
+      - name: Download packages
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ needs.validate.outputs.release_id }}
+          VALIDATED_MANIFEST_SHA256: ${{ needs.validate.outputs.manifest_sha256 }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $release = gh api "repos/$env:GITHUB_REPOSITORY/releases/$env:RELEASE_ID" | ConvertFrom-Json
+          if ($LASTEXITCODE) { throw 'Failed to read the release.' }
+
+          $packageDir = New-Item -ItemType Directory -Force (Join-Path $env:RUNNER_TEMP packages)
+          $headers = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/octet-stream' }
+          foreach ($asset in $release.assets) {
+            Write-Host "Downloading $($asset.name)"
+            Invoke-WebRequest -Uri $asset.url -Headers $headers -OutFile (Join-Path $packageDir $asset.name)
+          }
+
+          # The release assets can change while approval is pending; only use the validated manifest.
+          $manifestSha256 = (Get-FileHash -Algorithm SHA256 (Join-Path $packageDir 'publish-manifest.json')).Hash
+          if (-not $env:VALIDATED_MANIFEST_SHA256 -or $manifestSha256 -ne $env:VALIDATED_MANIFEST_SHA256) {
+            throw "publish-manifest.json changed after validation (expected $env:VALIDATED_MANIFEST_SHA256, found $manifestSha256)."
+          }
+
+      - name: Verify packages
+        id: verify
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $packageDir = Join-Path $env:RUNNER_TEMP packages
+          $manifest = Get-Content (Join-Path $packageDir 'publish-manifest.json') -Raw | ConvertFrom-Json
+          $version = $manifest.version
+          $ids = $env:PACKAGE_IDS -split ','
+          $expected = @($ids | ForEach-Object { "$_.$version.nupkg" } | Sort-Object)
+          $actual = @(Get-ChildItem $packageDir -Filter *.nupkg | ForEach-Object Name | Sort-Object)
+          if (($expected -join '|') -ne ($actual -join '|')) { throw "Unexpected packages: $($actual -join ', ')." }
+
+          $missing = @()
+          foreach ($id in $ids) {
+            $path = Join-Path $packageDir "$id.$version.nupkg"
+            $entry = @($manifest.packages | Where-Object id -eq $id)
+            if ($entry.Count -ne 1 -or (Get-FileHash -Algorithm SHA256 $path).Hash -ne $entry[0].sha256) {
+              throw "$id does not match the SHA-256 in publish-manifest.json."
+            }
+
+            $zip = [IO.Compression.ZipFile]::OpenRead($path)
+            try {
+              $nuspec = @($zip.Entries | Where-Object { $_.FullName -notmatch '/' -and $_.Name -like '*.nuspec' })
+              if ($nuspec.Count -ne 1) { throw "Expected one nuspec in $id." }
+              $reader = [IO.StreamReader]::new($nuspec[0].Open())
+              try { [xml]$spec = $reader.ReadToEnd() } finally { $reader.Dispose() }
+            } finally { $zip.Dispose() }
+            if ($spec.package.metadata.id -ne $id -or $spec.package.metadata.version -ne $version) {
+              throw "$id has an unexpected nuspec ID or version."
+            }
+
+            $output = dotnet nuget verify --all $path -v normal 2>&1 | Out-String
+            Write-Host $output
+            if ($LASTEXITCODE) { throw "Signature verification failed for $id." }
+            if ($output -notmatch 'Signature type: Author\s+Verifying the author primary signature with certificate:\s+Subject Name: CN=Microsoft Corporation, O=Microsoft Corporation,') {
+              throw "$id is not author-signed by Microsoft Corporation."
+            }
+
+            $index = Invoke-WebRequest -Uri "https://api.nuget.org/v3-flatcontainer/$($id.ToLowerInvariant())/index.json" -SkipHttpErrorCheck
+            if ($index.StatusCode -eq 200) {
+              $versions = @(($index.Content | ConvertFrom-Json).versions)
+            } elseif ($index.StatusCode -eq 404) {
+              $versions = @()
+            } else {
+              throw "NuGet.org returned HTTP $($index.StatusCode) for $id."
+            }
+            if ($versions -contains $version.ToLowerInvariant()) {
+              Write-Host "::notice::$id $version is already on NuGet.org and is not pushed again."
+            } else {
+              $missing += "$id.$version.nupkg"
+            }
+          }
+          "packages=$($missing -join ',')" >> $env:GITHUB_OUTPUT
+
+      - name: Get temporary NuGet.org API key
+        id: nuget-login
+        if: steps.verify.outputs.packages != ''
+        uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1
+        with:
+          user: ${{ vars.NUGET_USER }}
+
+      - name: Push packages to NuGet.org
+        if: steps.verify.outputs.packages != ''
+        shell: pwsh
+        env:
+          NUGET_API_KEY: ${{ steps.nuget-login.outputs.NUGET_API_KEY }}
+          PACKAGES: ${{ steps.verify.outputs.packages }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          foreach ($name in $env:PACKAGES -split ',') {
+            # A retry can push a version that NuGet.org accepted but has not indexed yet.
+            dotnet nuget push (Join-Path $env:RUNNER_TEMP "packages/$name") --api-key $env:NUGET_API_KEY --source https://api.nuget.org/v3/index.json --skip-duplicate
+            if ($LASTEXITCODE) { throw "Failed to push $name." }
+          }
+
+      - name: Wait for the packages on NuGet.org
+        shell: pwsh
+        timeout-minutes: 90
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $manifest = Get-Content (Join-Path $env:RUNNER_TEMP 'packages/publish-manifest.json') -Raw | ConvertFrom-Json
+          $pending = [Collections.Generic.List[string]]::new([string[]]($env:PACKAGE_IDS -split ','))
+          while ($pending.Count -gt 0) {
+            foreach ($id in @($pending)) {
+              $index = Invoke-WebRequest -Uri "https://api.nuget.org/v3-flatcontainer/$($id.ToLowerInvariant())/index.json" -SkipHttpErrorCheck
+              if ($index.StatusCode -eq 200 -and @(($index.Content | ConvertFrom-Json).versions) -contains $manifest.version.ToLowerInvariant()) {
+                Write-Host "Available on NuGet.org: $id $($manifest.version)."
+                $pending.Remove($id) | Out-Null
+              }
+            }
+            if ($pending.Count -gt 0) {
+              Write-Host "Waiting for NuGet.org validation and indexing: $($pending -join ', ')."
+              Start-Sleep -Seconds 60
+            }
+          }
+
+      - name: Publish the same signed packages to GitHub Packages
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NuGetPackageSourceCredentials_GitHubPackages: Username=${{ github.actor }};Password=${{ github.token }};ValidAuthenticationTypes=Basic
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $packageDir = Join-Path $env:RUNNER_TEMP packages
+          $manifest = Get-Content (Join-Path $packageDir 'publish-manifest.json') -Raw | ConvertFrom-Json
+          $source = "https://nuget.pkg.github.com/$($env:GITHUB_REPOSITORY_OWNER)/index.json"
+          $credentials = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes("$($env:GITHUB_ACTOR):$env:GH_TOKEN"))
+          $headers = @{ Authorization = "Basic $credentials" }
+          $index = Invoke-WebRequest -Uri $source -Headers $headers
+          $resources = ($index.Content | ConvertFrom-Json).resources
+          $baseAddress = @($resources | Where-Object { $_.'@type' -eq 'PackageBaseAddress/3.0.0' })
+          if ($baseAddress.Count -ne 1 -or $baseAddress[0].'@id' -notlike 'https://nuget.pkg.github.com/*') {
+            throw 'GitHub Packages did not return the expected package download endpoint.'
+          }
+          $downloadDir = New-Item -ItemType Directory -Force (Join-Path $env:RUNNER_TEMP github-packages)
+          $config = Join-Path $downloadDir NuGet.Config
+          '<configuration><packageSources><clear /><add key="GitHubPackages" value="{0}" /></packageSources></configuration>' -f $source |
+            Set-Content $config
+
+          function Test-PublishedPackage($uri, $path, $sha256) {
+            $response = Invoke-WebRequest -Uri $uri -Headers $headers -OutFile $path -PassThru -SkipHttpErrorCheck
+            if ($response.StatusCode -eq 404) { return $false }
+            if ($response.StatusCode -ne 200) {
+              throw "GitHub Packages returned HTTP $($response.StatusCode) for $uri. Check package ownership and Manage Actions access."
+            }
+            if ((Get-FileHash -Algorithm SHA256 $path).Hash -ne $sha256) {
+              throw "GitHub Packages content differs from the signed release: $uri. No overwrite or duplicate skip is allowed."
+            }
+            return $true
+          }
+
+          $missing = @()
+          foreach ($entry in $manifest.packages) {
+            $name = "$($entry.id).$($manifest.version).nupkg"
+            $path = Join-Path $packageDir $name
+            if ((Get-FileHash -Algorithm SHA256 $path).Hash -ne $entry.sha256) {
+              throw "$name no longer matches publish-manifest.json."
+            }
+            $id = $entry.id.ToLowerInvariant()
+            $version = $manifest.version.ToLowerInvariant()
+            $uri = "$($baseAddress[0].'@id'.TrimEnd('/'))/$id/$version/$id.$version.nupkg"
+            $download = Join-Path $downloadDir $name
+            if (Test-PublishedPackage $uri $download $entry.sha256) {
+              Write-Host "::notice::GitHub Packages already contains identical signed bytes for $name; not pushed again."
+            } else {
+              $missing += @{ Name = $name; Uri = $uri; Download = $download; Sha256 = $entry.sha256 }
+            }
+          }
+
+          foreach ($package in $missing) {
+            # Do not use --skip-duplicate: a concurrent or conflicting publication must fail.
+            dotnet nuget push (Join-Path $packageDir $package.Name) --api-key $env:GH_TOKEN --source GitHubPackages --configfile $config
+            if ($LASTEXITCODE) { throw "Failed to push $($package.Name) to GitHub Packages; rerun to compare existing bytes." }
+
+            $available = $false
+            for ($attempt = 0; $attempt -lt 6; $attempt++) {
+              if ($attempt -gt 0) { Start-Sleep -Seconds 10 }
+              if (Test-PublishedPackage $package.Uri $package.Download $package.Sha256) {
+                $available = $true
+                break
+              }
+            }
+            if (-not $available) { throw "Could not read back $($package.Name) from GitHub Packages; rerun to verify." }
+            Write-Host "Verified identical signed bytes on GitHub Packages: $($package.Name)."
+          }

@@ -33,7 +33,7 @@ jobs:
       - name: Setup .NET 11.0 SDK
         uses: actions/setup-dotnet@871f041373faaad213a635d9afb62905ec029bbb # v1.10.1
         with:
-          dotnet-version: '11.0.100'
+          dotnet-version: '11.0.101'
       - name: Setup .NET 10.0 and 8.0 runtimes
         run: ./Scripts/install-dotnet-runtimes.ps1
         shell: pwsh
@@ -91,7 +91,7 @@ jobs:
       - name: Setup .NET 11.0 SDK
         uses: actions/setup-dotnet@871f041373faaad213a635d9afb62905ec029bbb # v1.10.1
         with:
-          dotnet-version: '11.0.100'
+          dotnet-version: '11.0.101'
       - name: Setup .NET 10.0 and 8.0 runtimes
         run: ./Scripts/install-dotnet-runtimes.ps1
         shell: pwsh

@@ -471,15 +471,34 @@ namespace Microsoft.Coyote.Runtime
         /// </summary>
         internal Task ScheduleDelay(TimeSpan delay, CancellationToken cancellationToken)
         {
+            if (cancellationToken.IsCancellationRequested)
+            {
+                // As Task.Delay: a delay whose token is already canceled is canceled, whatever its length.
+                return Task.FromCanceled(cancellationToken);
+            }
+
             if (delay.TotalMilliseconds is 0)
             {
                 // If the delay is 0, then complete synchronously.
                 return Task.CompletedTask;
             }
 
-            // TODO: support cancellations during testing.
             if (this.SchedulingPolicy is SchedulingPolicy.Interleaving)
             {
+                if (delay == Timeout.InfiniteTimeSpan)
+                {
+                    // An infinite delay never fires: it ends only when its token is canceled. Without
+                    // a token that can be canceled, nothing can end it, as in a real run.
+                    var tcs = new TaskCompletionSource();
+                    this.RegisterKnownControlledTask(tcs.Task);
+                    if (cancellationToken.CanBeCanceled)
+                    {
+                        cancellationToken.Register(() => tcs.TrySetCanceled(cancellationToken));
+                    }
+
+                    return tcs.Task;
+                }
+
                 uint timeout = (uint)this.GetNextNondeterministicIntegerChoice((int)this.Configuration.TimeoutDelay, null, null);
                 if (timeout is 0)
                 {
@@ -491,16 +510,39 @@ namespace Microsoft.Coyote.Runtime
                 // TODO: figure out a good strategy for grouping delays, especially if they
                 // are shared in different contexts and not awaited immediately.
                 ControlledOperation op = this.CreateControlledOperation(group: ExecutingOperation?.Group);
-                return this.TaskFactory.StartNew(state =>
+                Task fired = this.TaskFactory.StartNew(state =>
                 {
                     var delayedOp = state as ControlledOperation;
                     delayedOp.PauseWithDelay(timeout);
                     this.ScheduleNextOperation(delayedOp, SchedulingPointType.Yield);
                 },
                 op,
-                cancellationToken,
+                default,
                 this.TaskFactory.CreationOptions | TaskCreationOptions.DenyChildAttach,
                 this.TaskFactory.Scheduler);
+
+                if (!cancellationToken.CanBeCanceled)
+                {
+                    return fired;
+                }
+
+                // The delay fires at a point the scheduler chooses: if its token was canceled
+                // before that point, the delay ends canceled, as it would in a real run.
+                var delayed = new TaskCompletionSource();
+                this.RegisterKnownControlledTask(delayed.Task);
+                fired.GetAwaiter().UnsafeOnCompleted(() =>
+                {
+                    if (cancellationToken.IsCancellationRequested)
+                    {
+                        delayed.TrySetCanceled(cancellationToken);
+                    }
+                    else
+                    {
+                        delayed.TrySetResult();
+                    }
+                });
+
+                return delayed.Task;
             }
 
             if (!this.TryGetExecutingOperation(out ControlledOperation current))

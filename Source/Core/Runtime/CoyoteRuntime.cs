@@ -453,7 +453,13 @@ namespace Microsoft.Coyote.Runtime
         /// <summary>
         /// Schedules the specified continuation to execute on the controlled thread pool.
         /// </summary>
-        internal void Schedule(Action continuation, Action preCondition = null, Action postCondition = null)
+        /// <remarks>
+        /// When <paramref name="isSchedulingPoint"/> is false, the continuation becomes enabled
+        /// but the current operation keeps running until its next scheduling point. That is
+        /// needed when the caller may be uncontrolled code holding a lock Coyote does not see.
+        /// </remarks>
+        internal void Schedule(Action continuation, Action preCondition = null, Action postCondition = null,
+            bool isSchedulingPoint = true)
         {
             ControlledOperation op = this.CreateControlledOperation(group: ExecutingOperation?.Group);
             Thread thread = this.CreateControlledThread(op, continuation, preCondition, postCondition);
@@ -461,9 +467,12 @@ namespace Microsoft.Coyote.Runtime
             // Start executing the controlled thread.
             this.StartControlledThread(thread, op: op);
 
-            // Add a scheduling point to explore interleavings between the current operation
-            // and the operation that was just scheduled.
-            this.ScheduleNextOperation(default, SchedulingPointType.ContinueWith);
+            if (isSchedulingPoint)
+            {
+                // Add a scheduling point to explore interleavings between the current operation
+                // and the operation that was just scheduled.
+                this.ScheduleNextOperation(default, SchedulingPointType.ContinueWith);
+            }
         }
 
         /// <summary>

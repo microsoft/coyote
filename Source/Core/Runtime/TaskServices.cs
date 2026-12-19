@@ -1,6 +1,7 @@
 ﻿// Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
@@ -13,6 +14,47 @@ namespace Microsoft.Coyote.Runtime
     /// </summary>
     public static class TaskServices
     {
+        /// <summary>
+        /// Returns the continuation of an awaiter, guarded against the end of the test iteration
+        /// that registered it.
+        /// </summary>
+        /// <remarks>
+        /// A continuation registered directly on an awaiter (rather than by an async method) runs
+        /// through the BCL's <c>AwaitTaskContinuation</c>, which rethrows any exception of the
+        /// continuation on the thread pool, crashing the process. That happens when the
+        /// iteration ends while the continuation is paused at a scheduling point (the runtime
+        /// interrupts it with a <see cref="ThreadInterruptedException"/>, ignored in the same way
+        /// as in <see cref="ControlledSynchronizationContext.Post"/>), or when it runs after the
+        /// iteration ended (the runtime state it relies on, such as the synchronized blocks of
+        /// its locks, is gone). So a continuation does not start once its iteration has ended,
+        /// and what it throws after that is ignored.
+        /// </remarks>
+        internal static Action GuardContinuation(CoyoteRuntime runtime, Action continuation)
+        {
+            if (runtime is null || continuation is null)
+            {
+                return continuation;
+            }
+
+            return () =>
+            {
+                if (runtime.ExecutionStatus != ExecutionStatus.Running)
+                {
+                    return;
+                }
+
+                try
+                {
+                    continuation();
+                }
+                catch (Exception ex) when (ex.GetBaseException() is ThreadInterruptedException ||
+                    runtime.ExecutionStatus != ExecutionStatus.Running)
+                {
+                    // Ignore the thread interruption, and failures after the iteration ended.
+                }
+            };
+        }
+
         /// <summary>
         /// Pauses the current operation until the specified task completes or the wait is canceled.
         /// </summary>

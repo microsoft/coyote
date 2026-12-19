@@ -97,13 +97,13 @@ namespace Microsoft.Coyote.Rewriting.Types.Runtime.CompilerServices
             /// Schedules the continuation action for the value task associated with this awaiter.
             /// </summary>
             /// <param name="continuation">The action to invoke when the await operation completes.</param>
-            public void OnCompleted(Action continuation) => this.Awaiter.OnCompleted(continuation);
+            public void OnCompleted(Action continuation) => this.Awaiter.OnCompleted(TaskServices.GuardContinuation(this.Runtime, continuation));
 
             /// <summary>
             /// Schedules the continuation action for the value task associated with this awaiter.
             /// </summary>
             /// <param name="continuation">The action to invoke when the await operation completes.</param>
-            public void UnsafeOnCompleted(Action continuation) => this.Awaiter.UnsafeOnCompleted(continuation);
+            public void UnsafeOnCompleted(Action continuation) => this.Awaiter.UnsafeOnCompleted(TaskServices.GuardContinuation(this.Runtime, continuation));
         }
     }
 
@@ -193,13 +193,13 @@ namespace Microsoft.Coyote.Rewriting.Types.Runtime.CompilerServices
             /// Schedules the continuation action for the value task associated with this awaiter.
             /// </summary>
             /// <param name="continuation">The action to invoke when the await operation completes.</param>
-            public void OnCompleted(Action continuation) => this.Awaiter.OnCompleted(continuation);
+            public void OnCompleted(Action continuation) => this.Awaiter.OnCompleted(TaskServices.GuardContinuation(this.Runtime, continuation));
 
             /// <summary>
             /// Schedules the continuation action for the value task associated with this awaiter.
             /// </summary>
             /// <param name="continuation">The action to invoke when the await operation completes.</param>
-            public void UnsafeOnCompleted(Action continuation) => this.Awaiter.UnsafeOnCompleted(continuation);
+            public void UnsafeOnCompleted(Action continuation) => this.Awaiter.UnsafeOnCompleted(TaskServices.GuardContinuation(this.Runtime, continuation));
         }
     }
 }

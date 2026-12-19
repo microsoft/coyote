@@ -49,7 +49,8 @@ namespace Microsoft.Coyote.Rewriting
         /// </remarks>
         internal void VisitExceptionHandler(ExceptionHandler handler)
         {
-            if ((this.IsAsyncStateMachineType && IsAsyncStateMachineExceptionHandler(handler)) ||
+            if ((this.IsAsyncStateMachineType &&
+                (IsAsyncStateMachineExceptionHandler(handler) || this.IsFSharpStateMachineExceptionHandler(handler))) ||
                 IsRethrowHandler(handler))
             {
                 // Do not instrument the compiler generated catch block of an async state machine,
@@ -167,10 +168,57 @@ namespace Microsoft.Coyote.Rewriting
         /// <summary>
         /// Checks if the specified exception handler is generated for the async state machine.
         /// </summary>
-        private static bool IsAsyncStateMachineExceptionHandler(ExceptionHandler handler)
+        private static bool IsAsyncStateMachineExceptionHandler(ExceptionHandler handler) =>
+            ContainsBuilderSetException(handler.HandlerStart, handler.HandlerEnd);
+
+        /// <summary>
+        /// Checks if the handler is the one that completes an F# resumable state machine (the
+        /// state machine of an F# <c>task { }</c>) with an exception. Unlike the C# compiler,
+        /// F# does not call <c>SetException</c> inside the handler: the outermost handler of
+        /// <c>MoveNext</c> catches any exception into a local, and the code after the handler
+        /// passes it to the builder's <c>SetException</c>.
+        /// </summary>
+        /// <remarks>
+        /// Only the outermost handler qualifies, so a user's <c>try ... with</c> inside the
+        /// <c>task { }</c>, which is nested in it, is still rewritten.
+        /// </remarks>
+        private bool IsFSharpStateMachineExceptionHandler(ExceptionHandler handler)
         {
-            Instruction instruction = handler.HandlerStart;
-            while (instruction != handler.HandlerEnd)
+            if (handler.HandlerType != ExceptionHandlerType.Catch || handler.CatchType is null ||
+                (handler.CatchType.FullName != typeof(object).FullName &&
+                handler.CatchType.FullName != typeof(System.Exception).FullName))
+            {
+                return false;
+            }
+
+            var instructions = this.Method.Body.Instructions;
+            int tryStart = instructions.IndexOf(handler.TryStart);
+            int tryEnd = handler.TryEnd is null ? instructions.Count : instructions.IndexOf(handler.TryEnd);
+            foreach (var other in this.Method.Body.ExceptionHandlers)
+            {
+                if (other != handler)
+                {
+                    int otherStart = instructions.IndexOf(other.TryStart);
+                    int otherEnd = other.TryEnd is null ? instructions.Count : instructions.IndexOf(other.TryEnd);
+                    if (otherStart <= tryStart && tryEnd <= otherEnd)
+                    {
+                        // Another try block encloses this handler: it is not the outermost one.
+                        return false;
+                    }
+                }
+            }
+
+            return handler.HandlerEnd != null && ContainsBuilderSetException(handler.HandlerEnd, null);
+        }
+
+        /// <summary>
+        /// Checks if the instructions from start up to (but excluding) end call the
+        /// <c>SetException</c> method of an async method builder.
+        /// </summary>
+        private static bool ContainsBuilderSetException(Instruction start, Instruction end)
+        {
+            Instruction instruction = start;
+            while (instruction != null && instruction != end)
             {
                 if (instruction.Operand is MethodReference method)
                 {

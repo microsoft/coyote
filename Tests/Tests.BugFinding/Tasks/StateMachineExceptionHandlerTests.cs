@@ -130,8 +130,11 @@ namespace Microsoft.Coyote.BugFinding.Tests
 
                 Task first = Task.Run(Increment);
                 Task second = Task.Run(Increment);
-                await Task.WhenAll(first, second);
-                Specification.Assert(value is 2, "Value is {0} instead of 2.", value);
+
+                // The assertion runs inside such a state machine too, so reporting the race
+                // goes through its exception handler.
+                await RunAfter(Task.WhenAll(first, second),
+                    () => Specification.Assert(value is 2, "Value is {0} instead of 2.", value));
             },
             configuration: this.GetConfiguration().WithTestingIterations(100),
             expectedError: "Value is 1 instead of 2.",

@@ -60,7 +60,42 @@ namespace Microsoft.Coyote.Rewriting.Types.Threading.Tasks
         /// <summary>
         /// Retrieves a task object that represents this value task.
         /// </summary>
-        public static SystemTask AsTask(in SystemValueTask task) => task.AsTask();
+        public static SystemTask AsTask(in SystemValueTask task)
+        {
+            SystemValueTask value = task;
+            if (value.IsCompleted || ValueTaskAwaiter.TryGetTask(ref value, out _) ||
+                !RuntimeProvider.TryGetFromSynchronizationContext(out CoyoteRuntime runtime))
+            {
+                return value.AsTask();
+            }
+
+            // Backed by an IValueTaskSource (a channel, say): the task the BCL would return is
+            // completed from a callback the source queues to the thread pool, which Coyote does
+            // not control, so an operation waiting on it looks deadlocked. Return a controlled
+            // task instead, completed by a continuation that the source posts to the controlled
+            // synchronization context.
+            var tcs = new SystemTasks.TaskCompletionSource();
+            runtime.RegisterKnownControlledTask(tcs.Task);
+            var awaiter = value.GetAwaiter();
+            awaiter.UnsafeOnCompleted(() =>
+            {
+                try
+                {
+                    awaiter.GetResult();
+                    tcs.TrySetResult();
+                }
+                catch (OperationCanceledException ex)
+                {
+                    tcs.TrySetCanceled(ex.CancellationToken);
+                }
+                catch (Exception ex)
+                {
+                    tcs.TrySetException(ex);
+                }
+            });
+
+            return tcs.Task;
+        }
 
         /// <summary>
         /// Returns a value task awaiter for the specified task.
@@ -132,7 +167,37 @@ namespace Microsoft.Coyote.Rewriting.Types.Threading.Tasks
         /// <summary>
         /// Retrieves a task object that represents this value task.
         /// </summary>
-        public static SystemTasks.Task<TResult> AsTask(in SystemTasks.ValueTask<TResult> task) => task.AsTask();
+        public static SystemTasks.Task<TResult> AsTask(in SystemTasks.ValueTask<TResult> task)
+        {
+            SystemTasks.ValueTask<TResult> value = task;
+            if (value.IsCompleted || ValueTaskAwaiter.TryGetTask<TResult>(ref value, out _) ||
+                !RuntimeProvider.TryGetFromSynchronizationContext(out CoyoteRuntime runtime))
+            {
+                return value.AsTask();
+            }
+
+            // Backed by an IValueTaskSource: see ValueTask.AsTask.
+            var tcs = new SystemTasks.TaskCompletionSource<TResult>();
+            runtime.RegisterKnownControlledTask(tcs.Task);
+            var awaiter = value.GetAwaiter();
+            awaiter.UnsafeOnCompleted(() =>
+            {
+                try
+                {
+                    tcs.TrySetResult(awaiter.GetResult());
+                }
+                catch (OperationCanceledException ex)
+                {
+                    tcs.TrySetCanceled(ex.CancellationToken);
+                }
+                catch (Exception ex)
+                {
+                    tcs.TrySetException(ex);
+                }
+            });
+
+            return tcs.Task;
+        }
 
         /// <summary>
         /// Returns a generic task awaiter for the specified generic task.

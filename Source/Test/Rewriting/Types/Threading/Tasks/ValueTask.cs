@@ -74,27 +74,49 @@ namespace Microsoft.Coyote.Rewriting.Types.Threading.Tasks
             // not control, so an operation waiting on it looks deadlocked. Return a controlled
             // task instead, completed by a continuation that the source posts to the controlled
             // synchronization context.
-            var tcs = new SystemTasks.TaskCompletionSource();
+            // The generic completion source, because the non-generic one is not available on
+            // every target framework.
+            var tcs = new SystemTasks.TaskCompletionSource<bool>();
             runtime.RegisterKnownControlledTask(tcs.Task);
             var awaiter = value.GetAwaiter();
             awaiter.UnsafeOnCompleted(() =>
             {
+                // Read the status before GetResult, which releases the source.
+                bool isCanceled = value.IsCanceled;
                 try
                 {
                     awaiter.GetResult();
-                    tcs.TrySetResult();
-                }
-                catch (OperationCanceledException ex)
-                {
-                    tcs.TrySetCanceled(ex.CancellationToken);
+                    tcs.TrySetResult(true);
                 }
                 catch (Exception ex)
                 {
-                    tcs.TrySetException(ex);
+                    SetCanceledOrFaulted(tcs, isCanceled, ex);
                 }
             });
 
             return tcs.Task;
+        }
+
+        /// <summary>
+        /// Completes the specified task as the BCL completes the task of a value task backed by a
+        /// source: canceled if the source reported cancellation, else faulted with the exception,
+        /// even when that exception is an <see cref="OperationCanceledException"/>.
+        /// </summary>
+        internal static void SetCanceledOrFaulted<TResult>(SystemTasks.TaskCompletionSource<TResult> tcs,
+            bool isCanceled, Exception exception)
+        {
+            if (!isCanceled)
+            {
+                tcs.TrySetException(exception);
+            }
+            else if (exception is OperationCanceledException oce)
+            {
+                tcs.TrySetCanceled(oce.CancellationToken);
+            }
+            else
+            {
+                tcs.TrySetCanceled();
+            }
         }
 
         /// <summary>
@@ -182,17 +204,15 @@ namespace Microsoft.Coyote.Rewriting.Types.Threading.Tasks
             var awaiter = value.GetAwaiter();
             awaiter.UnsafeOnCompleted(() =>
             {
+                // Read the status before GetResult, which releases the source.
+                bool isCanceled = value.IsCanceled;
                 try
                 {
                     tcs.TrySetResult(awaiter.GetResult());
                 }
-                catch (OperationCanceledException ex)
-                {
-                    tcs.TrySetCanceled(ex.CancellationToken);
-                }
                 catch (Exception ex)
                 {
-                    tcs.TrySetException(ex);
+                    ValueTask.SetCanceledOrFaulted(tcs, isCanceled, ex);
                 }
             });
 

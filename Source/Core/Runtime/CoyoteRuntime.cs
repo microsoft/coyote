@@ -489,7 +489,9 @@ namespace Microsoft.Coyote.Runtime
                 {
                     // An infinite delay never fires: it ends only when its token is canceled. Without
                     // a token that can be canceled, nothing can end it, as in a real run.
-                    var tcs = new TaskCompletionSource();
+                    // The generic completion source, because the non-generic one is not
+                    // available on every target framework.
+                    var tcs = new TaskCompletionSource<bool>();
                     this.RegisterKnownControlledTask(tcs.Task);
                     if (cancellationToken.CanBeCanceled)
                     {
@@ -526,20 +528,20 @@ namespace Microsoft.Coyote.Runtime
                     return fired;
                 }
 
-                // The delay fires at a point the scheduler chooses: if its token was canceled
-                // before that point, the delay ends canceled, as it would in a real run.
-                var delayed = new TaskCompletionSource();
+                // The delay fires at a point the scheduler chooses. As with a real delay, canceling
+                // its token before that point cancels it at once, and whichever comes first wins.
+                var delayed = new TaskCompletionSource<bool>();
                 this.RegisterKnownControlledTask(delayed.Task);
+                CancellationTokenRegistration registration = cancellationToken.Register(
+                    () => delayed.TrySetCanceled(cancellationToken));
                 fired.GetAwaiter().UnsafeOnCompleted(() =>
                 {
-                    if (cancellationToken.IsCancellationRequested)
-                    {
-                        delayed.TrySetCanceled(cancellationToken);
-                    }
-                    else
-                    {
-                        delayed.TrySetResult();
-                    }
+                    delayed.TrySetResult(true);
+#if NET
+                    // Unregister does not wait for a callback that is running, unlike Dispose,
+                    // which could block for real on an operation that Coyote has paused.
+                    registration.Unregister();
+#endif
                 });
 
                 return delayed.Task;

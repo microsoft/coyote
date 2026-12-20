@@ -80,24 +80,31 @@ namespace Microsoft.Coyote.BugFinding.Tests
         }
 
         [Fact(Timeout = 10000)]
-        public void TestDelayCanceledBeforeItFires()
+        public void TestDelayWithCancelableTokenThatIsNeverCanceled()
         {
             this.Test(async () =>
             {
                 using var cts = new CancellationTokenSource();
-                bool cancelRequested = false;
+                bool canceled = await IsCanceledAsync(Task.Delay(10, cts.Token));
+                Specification.Assert(!canceled, "The delay was canceled, but nobody canceled it.");
+            },
+            configuration: this.GetConfiguration().WithTestingIterations(100));
+        }
+
+        [Fact(Timeout = 10000)]
+        public void TestDelayIsCompletedAsSoonAsItsTokenIsCanceled()
+        {
+            this.Test(async () =>
+            {
+                using var cts = new CancellationTokenSource();
                 Task delay = Task.Delay(10, cts.Token);
-                Task canceller = Task.Run(() =>
-                {
-                    cts.Cancel();
-                    cancelRequested = true;
-                });
+                Task work = Task.Run(async () => await Task.Yield());
+                await work;
+                cts.Cancel();
 
-                bool canceled = await IsCanceledAsync(delay);
-                await canceller;
-
-                // Either the delay fired first, or it was canceled: never canceled without a cancel.
-                Specification.Assert(!canceled || cancelRequested, "The delay was canceled, but nobody canceled it.");
+                // As with a real delay: once Cancel returns, the delay has either fired or is canceled.
+                Specification.Assert(delay.IsCompleted, "The delay is still pending after its token was canceled.");
+                await IsCanceledAsync(delay);
             },
             configuration: this.GetConfiguration().WithTestingIterations(100));
         }

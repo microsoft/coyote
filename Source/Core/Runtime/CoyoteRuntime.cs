@@ -467,7 +467,10 @@ namespace Microsoft.Coyote.Runtime
             // Start executing the controlled thread.
             this.StartControlledThread(thread, op: op);
 
-            if (isSchedulingPoint)
+            // An uncontrolled thread never pauses here: the scheduling point is postponed to the
+            // next controlled thread, which is what wakes the new operation up if every
+            // controlled operation is paused, so keep it even when it is not a scheduling point.
+            if (isSchedulingPoint || !this.IsThreadControlled(Thread.CurrentThread))
             {
                 // Add a scheduling point to explore interleavings between the current operation
                 // and the operation that was just scheduled.

@@ -1,6 +1,7 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 
+#if NET
 using System.Threading.Channels;
 using System.Threading.Tasks;
 using Microsoft.Coyote.Specifications;
@@ -96,3 +97,4 @@ namespace Microsoft.Coyote.BugFinding.Tests
         }
     }
 }
+#endif

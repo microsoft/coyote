@@ -43,59 +43,94 @@ namespace Microsoft.Coyote.Rewriting.Types.Threading.Tasks
         /// <summary>
         /// Transitions the underlying task into the <see cref="SystemTasks.TaskStatus.RanToCompletion"/> state.
         /// </summary>
-        public static void SetResult(SystemTaskCompletionSource tcs) => tcs.SetResult();
+        public static void SetResult(SystemTaskCompletionSource tcs)
+        {
+            tcs.SetResult();
+            CoyoteRuntime.TakeDeferredSchedulingPoint();
+        }
 
         /// <summary>
         /// Transitions the underlying task into the <see cref="SystemTasks.TaskStatus.Faulted"/> state
         /// and binds a collection of exception objects to it.
         /// </summary>
         public static void SetException(SystemTaskCompletionSource tcs,
-            IEnumerable<Exception> exceptions) =>
+            IEnumerable<Exception> exceptions)
+        {
             tcs.SetException(exceptions);
+            CoyoteRuntime.TakeDeferredSchedulingPoint();
+        }
 
         /// <summary>
         /// Transitions the underlying task into the <see cref="SystemTasks.TaskStatus.Faulted"/> state
         /// and binds it to a specified exception.
         /// </summary>
-        public static void SetException(SystemTaskCompletionSource tcs, Exception exception) =>
+        public static void SetException(SystemTaskCompletionSource tcs, Exception exception)
+        {
             tcs.SetException(exception);
+            CoyoteRuntime.TakeDeferredSchedulingPoint();
+        }
 
         /// <summary>
         /// Transitions the underlying task into the <see cref="SystemTasks.TaskStatus.Canceled"/> state.
         /// </summary>
-        public static void SetCanceled(SystemTaskCompletionSource tcs) => tcs.SetCanceled();
+        public static void SetCanceled(SystemTaskCompletionSource tcs)
+        {
+            tcs.SetCanceled();
+            CoyoteRuntime.TakeDeferredSchedulingPoint();
+        }
 
         /// <summary>
         /// Attempts to transition the underlying task into the <see cref="SystemTasks.TaskStatus.RanToCompletion"/> state.
         /// </summary>
-        public static bool TrySetResult(SystemTaskCompletionSource tcs) =>
-            tcs.TrySetResult();
+        public static bool TrySetResult(SystemTaskCompletionSource tcs)
+        {
+            bool isSet = tcs.TrySetResult();
+            CoyoteRuntime.TakeDeferredSchedulingPoint();
+            return isSet;
+        }
 
         /// <summary>
         /// Attempts to transition the underlying task into the <see cref="SystemTasks.TaskStatus.Faulted"/> state
         /// and binds it to a specified exception.
         /// </summary>
-        public static bool TrySetException(SystemTaskCompletionSource tcs, Exception exception) =>
-            tcs.TrySetException(exception);
+        public static bool TrySetException(SystemTaskCompletionSource tcs, Exception exception)
+        {
+            bool isSet = tcs.TrySetException(exception);
+            CoyoteRuntime.TakeDeferredSchedulingPoint();
+            return isSet;
+        }
 
         /// <summary>
         /// Attempts to transition the underlying task into the <see cref="SystemTasks.TaskStatus.Faulted"/> state
         /// and binds a collection of exception objects to it.
         /// </summary>
-        public static bool TrySetException(SystemTaskCompletionSource tcs, IEnumerable<Exception> exceptions) =>
-            tcs.TrySetException(exceptions);
+        public static bool TrySetException(SystemTaskCompletionSource tcs, IEnumerable<Exception> exceptions)
+        {
+            bool isSet = tcs.TrySetException(exceptions);
+            CoyoteRuntime.TakeDeferredSchedulingPoint();
+            return isSet;
+        }
 
         /// <summary>
         /// Attempts to transition the underlying task into the <see cref="SystemTasks.TaskStatus.Canceled"/> state.
         /// </summary>
-        public static bool TrySetCanceled(SystemTaskCompletionSource tcs) => tcs.TrySetCanceled();
+        public static bool TrySetCanceled(SystemTaskCompletionSource tcs)
+        {
+            bool isSet = tcs.TrySetCanceled();
+            CoyoteRuntime.TakeDeferredSchedulingPoint();
+            return isSet;
+        }
 
         /// <summary>
         /// Attempts to transition the underlying task into the <see cref="SystemTasks.TaskStatus.Canceled"/> state
         /// and enables a cancellation token to be stored in the canceled task.
         /// </summary>
-        public static bool TrySetCanceled(SystemTaskCompletionSource tcs, SystemCancellationToken cancellationToken) =>
-            tcs.TrySetCanceled(cancellationToken);
+        public static bool TrySetCanceled(SystemTaskCompletionSource tcs, SystemCancellationToken cancellationToken)
+        {
+            bool isSet = tcs.TrySetCanceled(cancellationToken);
+            CoyoteRuntime.TakeDeferredSchedulingPoint();
+            return isSet;
+        }
 #pragma warning restore CA1000 // Do not declare static members on generic types
     }
 #endif
@@ -129,60 +164,95 @@ namespace Microsoft.Coyote.Rewriting.Types.Threading.Tasks
         /// <summary>
         /// Transitions the underlying task into the <see cref="SystemTasks.TaskStatus.RanToCompletion"/> state.
         /// </summary>
-        public static void SetResult(SystemTasks.TaskCompletionSource<TResult> tcs, TResult result) => tcs.SetResult(result);
+        public static void SetResult(SystemTasks.TaskCompletionSource<TResult> tcs, TResult result)
+        {
+            tcs.SetResult(result);
+            CoyoteRuntime.TakeDeferredSchedulingPoint();
+        }
 
         /// <summary>
         /// Transitions the underlying task into the <see cref="SystemTasks.TaskStatus.Faulted"/> state
         /// and binds a collection of exception objects to it.
         /// </summary>
         public static void SetException(SystemTasks.TaskCompletionSource<TResult> tcs,
-            IEnumerable<Exception> exceptions) =>
+            IEnumerable<Exception> exceptions)
+        {
             tcs.SetException(exceptions);
+            CoyoteRuntime.TakeDeferredSchedulingPoint();
+        }
 
         /// <summary>
         /// Transitions the underlying task into the <see cref="SystemTasks.TaskStatus.Faulted"/> state
         /// and binds it to a specified exception.
         /// </summary>
-        public static void SetException(SystemTasks.TaskCompletionSource<TResult> tcs, Exception exception) =>
+        public static void SetException(SystemTasks.TaskCompletionSource<TResult> tcs, Exception exception)
+        {
             tcs.SetException(exception);
+            CoyoteRuntime.TakeDeferredSchedulingPoint();
+        }
 
         /// <summary>
         /// Transitions the underlying task into the <see cref="SystemTasks.TaskStatus.Canceled"/> state.
         /// </summary>
-        public static void SetCanceled(SystemTasks.TaskCompletionSource<TResult> tcs) => tcs.SetCanceled();
+        public static void SetCanceled(SystemTasks.TaskCompletionSource<TResult> tcs)
+        {
+            tcs.SetCanceled();
+            CoyoteRuntime.TakeDeferredSchedulingPoint();
+        }
 
         /// <summary>
         /// Attempts to transition the underlying task into the <see cref="SystemTasks.TaskStatus.RanToCompletion"/> state.
         /// </summary>
-        public static bool TrySetResult(SystemTasks.TaskCompletionSource<TResult> tcs, TResult result) =>
-            tcs.TrySetResult(result);
+        public static bool TrySetResult(SystemTasks.TaskCompletionSource<TResult> tcs, TResult result)
+        {
+            bool isSet = tcs.TrySetResult(result);
+            CoyoteRuntime.TakeDeferredSchedulingPoint();
+            return isSet;
+        }
 
         /// <summary>
         /// Attempts to transition the underlying task into the <see cref="SystemTasks.TaskStatus.Faulted"/> state
         /// and binds it to a specified exception.
         /// </summary>
-        public static bool TrySetException(SystemTasks.TaskCompletionSource<TResult> tcs, Exception exception) =>
-            tcs.TrySetException(exception);
+        public static bool TrySetException(SystemTasks.TaskCompletionSource<TResult> tcs, Exception exception)
+        {
+            bool isSet = tcs.TrySetException(exception);
+            CoyoteRuntime.TakeDeferredSchedulingPoint();
+            return isSet;
+        }
 
         /// <summary>
         /// Attempts to transition the underlying task into the <see cref="SystemTasks.TaskStatus.Faulted"/> state
         /// and binds a collection of exception objects to it.
         /// </summary>
-        public static bool TrySetException(SystemTasks.TaskCompletionSource<TResult> tcs, IEnumerable<Exception> exceptions) =>
-            tcs.TrySetException(exceptions);
+        public static bool TrySetException(SystemTasks.TaskCompletionSource<TResult> tcs, IEnumerable<Exception> exceptions)
+        {
+            bool isSet = tcs.TrySetException(exceptions);
+            CoyoteRuntime.TakeDeferredSchedulingPoint();
+            return isSet;
+        }
 
         /// <summary>
         /// Attempts to transition the underlying task into the <see cref="SystemTasks.TaskStatus.Canceled"/> state.
         /// </summary>
-        public static bool TrySetCanceled(SystemTasks.TaskCompletionSource<TResult> tcs) => tcs.TrySetCanceled();
+        public static bool TrySetCanceled(SystemTasks.TaskCompletionSource<TResult> tcs)
+        {
+            bool isSet = tcs.TrySetCanceled();
+            CoyoteRuntime.TakeDeferredSchedulingPoint();
+            return isSet;
+        }
 
         /// <summary>
         /// Attempts to transition the underlying task into the <see cref="SystemTasks.TaskStatus.Canceled"/> state
         /// and enables a cancellation token to be stored in the canceled task.
         /// </summary>
         public static bool TrySetCanceled(SystemTasks.TaskCompletionSource<TResult> tcs,
-            SystemCancellationToken cancellationToken) =>
-            tcs.TrySetCanceled(cancellationToken);
+            SystemCancellationToken cancellationToken)
+        {
+            bool isSet = tcs.TrySetCanceled(cancellationToken);
+            CoyoteRuntime.TakeDeferredSchedulingPoint();
+            return isSet;
+        }
 #pragma warning restore CA1000 // Do not declare static members on generic types
     }
 }

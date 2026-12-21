@@ -54,6 +54,7 @@ namespace Microsoft.Coyote.Runtime
         public static Task ThrowIfReturnedTaskNotControlled(Task task, string methodName)
         {
             CoyoteRuntime.Current.CheckIfReturnedTaskIsUncontrolled(task, methodName);
+            CoyoteRuntime.TakeDeferredSchedulingPoint();
             return task;
         }
 
@@ -66,6 +67,7 @@ namespace Microsoft.Coyote.Runtime
         public static Task<TResult> ThrowIfReturnedTaskNotControlled<TResult>(Task<TResult> task, string methodName)
         {
             CoyoteRuntime.Current.CheckIfReturnedTaskIsUncontrolled(task, methodName);
+            CoyoteRuntime.TakeDeferredSchedulingPoint();
             return task;
         }
 
@@ -82,6 +84,7 @@ namespace Microsoft.Coyote.Runtime
                 CoyoteRuntime.Current.CheckIfReturnedTaskIsUncontrolled(innerTask, methodName);
             }
 
+            CoyoteRuntime.TakeDeferredSchedulingPoint();
             return ref task;
         }
 
@@ -99,6 +102,7 @@ namespace Microsoft.Coyote.Runtime
                 CoyoteRuntime.Current.CheckIfReturnedTaskIsUncontrolled(innerTask, methodName);
             }
 
+            CoyoteRuntime.TakeDeferredSchedulingPoint();
             return ref task;
         }
     }

@@ -476,6 +476,31 @@ namespace Microsoft.Coyote.Runtime
                 // and the operation that was just scheduled.
                 this.ScheduleNextOperation(default, SchedulingPointType.ContinueWith);
             }
+            else if (ExecutingOperation is ControlledOperation current)
+            {
+                // Defer the scheduling point until the code that posted the callback has returned,
+                // so the interleavings with the code that runs next are still explored.
+                current.HasDeferredSchedulingPoint = true;
+            }
+        }
+
+        /// <summary>
+        /// Takes the scheduling point that the operation executing on this thread deferred when
+        /// it posted a callback, if it has one.
+        /// </summary>
+        /// <remarks>
+        /// Called once control is back in rewritten code: after a controlled task completion
+        /// source completes its task, and after a call that Coyote does not rewrite returns a task.
+        /// The code that posted the callback has returned by then, and with it any lock it held.
+        /// </remarks>
+        internal static void TakeDeferredSchedulingPoint()
+        {
+            ControlledOperation op = ExecutingOperation;
+            if (op != null && op.HasDeferredSchedulingPoint)
+            {
+                op.HasDeferredSchedulingPoint = false;
+                op.Runtime.ScheduleNextOperation(op, SchedulingPointType.ContinueWith);
+            }
         }
 
         /// <summary>
@@ -837,6 +862,9 @@ namespace Microsoft.Coyote.Runtime
                     this.PauseOperation(current);
                     return false;
                 }
+
+                // Any scheduling point explores the interleavings a deferred one was waiting for.
+                current.HasDeferredSchedulingPoint = false;
 
                 if (this.ScheduleSuppressionCount > 0 && this.LastPostponedSchedulingPoint is null &&
                     isSuppressible && current.Status is OperationStatus.Enabled)

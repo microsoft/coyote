@@ -95,6 +95,52 @@ namespace Microsoft.Coyote.BugFinding.Tests
             expectedError: "Value is 1 instead of 2.",
             replay: true);
         }
+
+        [Fact(Timeout = 10000)]
+        public void TestRaceBetweenPostedContinuationAndNextStatement()
+        {
+            this.TestWithError(async () =>
+            {
+                var source = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                int state = 0;
+                Task task = Task.Run(async () =>
+                {
+                    await source.Task;
+                    Specification.Assert(state is 1, "The continuation ran before the next statement.");
+                });
+
+                // Posts the continuation: the scheduling point it defers is taken on return.
+                source.SetResult(true);
+                state = 1;
+                await task;
+            },
+            configuration: this.GetConfiguration().WithTestingIterations(1000),
+            expectedError: "The continuation ran before the next statement.",
+            replay: true);
+        }
+
+        [Fact(Timeout = 10000)]
+        public void TestRaceBetweenChannelReaderAndWriterAfterWrite()
+        {
+            this.TestWithError(async () =>
+            {
+                var channel = Channel.CreateUnbounded<int>();
+                int state = 0;
+                Task reader = Task.Run(async () =>
+                {
+                    await channel.Reader.ReadAsync();
+                    Specification.Assert(state is 1, "The reader ran before the writer's next statement.");
+                });
+
+                // Completes the waiting reader under the channel's lock, by posting its continuation.
+                await channel.Writer.WriteAsync(1);
+                state = 1;
+                await reader;
+            },
+            configuration: this.GetConfiguration().WithTestingIterations(1000),
+            expectedError: "The reader ran before the writer's next statement.",
+            replay: true);
+        }
     }
 }
 #endif

@@ -141,6 +141,33 @@ namespace Microsoft.Coyote.BugFinding.Tests
             expectedError: "The reader ran before the writer's next statement.",
             replay: true);
         }
+
+        [Fact(Timeout = 10000)]
+        public void TestRaceBetweenChannelReaderAndWriterAfterTryWrite()
+        {
+            this.TestWithError(async () =>
+            {
+                var channel = Channel.CreateBounded<int>(1);
+                int state = 0;
+                Task reader = Task.Run(async () =>
+                {
+                    await channel.Reader.ReadAsync();
+                    Specification.Assert(state is 1, "The reader ran before the writer's next statement.");
+                });
+
+                // A call that returns no task: the deferred scheduling point is taken on its return.
+                while (!channel.Writer.TryWrite(1))
+                {
+                    await Task.Yield();
+                }
+
+                state = 1;
+                await reader;
+            },
+            configuration: this.GetConfiguration().WithTestingIterations(1000),
+            expectedError: "The reader ran before the writer's next statement.",
+            replay: true);
+        }
     }
 }
 #endif

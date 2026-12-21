@@ -37,6 +37,18 @@ namespace Microsoft.Coyote.Runtime
         }
 
         /// <summary>
+        /// Takes the scheduling point that the currently executing operation deferred when it
+        /// posted a callback, if it has one.
+        /// </summary>
+        /// <remarks>
+        /// This type is intended for compiler use rather than use directly in code. The rewriter
+        /// calls it on return from a call into code that is not rewritten, which may have posted
+        /// the callback while it held a lock that Coyote does not see.
+        /// </remarks>
+        [System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
+        public static void ResumeDeferred() => CoyoteRuntime.TakeDeferredSchedulingPoint();
+
+        /// <summary>
         /// Explores a possible interleaving with another controlled operation
         /// at the currently executing memory-access location.
         /// </summary>

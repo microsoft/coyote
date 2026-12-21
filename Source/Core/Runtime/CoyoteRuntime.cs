@@ -490,8 +490,9 @@ namespace Microsoft.Coyote.Runtime
         /// </summary>
         /// <remarks>
         /// Called once control is back in rewritten code: after a controlled task completion
-        /// source completes its task, and after a call that Coyote does not rewrite returns a task.
-        /// The code that posted the callback has returned by then, and with it any lock it held.
+        /// source completes its task, and on return from a call into code that Coyote does not
+        /// rewrite. The code that posted the callback has returned by then, and with it any lock
+        /// it held.
         /// </remarks>
         internal static void TakeDeferredSchedulingPoint()
         {
@@ -499,7 +500,16 @@ namespace Microsoft.Coyote.Runtime
             if (op != null && op.HasDeferredSchedulingPoint)
             {
                 op.HasDeferredSchedulingPoint = false;
-                op.Runtime.ScheduleNextOperation(op, SchedulingPointType.ContinueWith);
+                try
+                {
+                    op.Runtime.ScheduleNextOperation(op, SchedulingPointType.ContinueWith);
+                }
+                catch (ThreadInterruptedException)
+                {
+                    // This is the scheduling point of Post, taken later, so ignore the interruption
+                    // at the end of the test iteration as Post does, instead of throwing it through
+                    // user code, such as an async iterator, that would rethrow it on the thread pool.
+                }
             }
         }
 

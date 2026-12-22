@@ -25,8 +25,6 @@ jobs:
           nuget-version: '6.x'
       - name: Setup .NET 11.0 SDK
         uses: actions/setup-dotnet@871f041373faaad213a635d9afb62905ec029bbb # v1.10.1
-        with:
-          dotnet-version: '11.0.100'
       - name: Setup Powershell
         run: ./Scripts/install-pwsh.cmd
       - name: Setup .NET 10.0 and 8.0 runtimes

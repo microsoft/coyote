@@ -453,7 +453,13 @@ namespace Microsoft.Coyote.Runtime
         /// <summary>
         /// Schedules the specified continuation to execute on the controlled thread pool.
         /// </summary>
-        internal void Schedule(Action continuation, Action preCondition = null, Action postCondition = null)
+        /// <remarks>
+        /// When <paramref name="isSchedulingPoint"/> is false, the continuation becomes enabled
+        /// but the current operation keeps running until its next scheduling point. That is
+        /// needed when the caller may be uncontrolled code holding a lock Coyote does not see.
+        /// </remarks>
+        internal void Schedule(Action continuation, Action preCondition = null, Action postCondition = null,
+            bool isSchedulingPoint = true)
         {
             ControlledOperation op = this.CreateControlledOperation(group: ExecutingOperation?.Group);
             Thread thread = this.CreateControlledThread(op, continuation, preCondition, postCondition);
@@ -461,9 +467,50 @@ namespace Microsoft.Coyote.Runtime
             // Start executing the controlled thread.
             this.StartControlledThread(thread, op: op);
 
-            // Add a scheduling point to explore interleavings between the current operation
-            // and the operation that was just scheduled.
-            this.ScheduleNextOperation(default, SchedulingPointType.ContinueWith);
+            // An uncontrolled thread never pauses here: the scheduling point is postponed to the
+            // next controlled thread, which is what wakes the new operation up if every
+            // controlled operation is paused, so keep it even when it is not a scheduling point.
+            if (isSchedulingPoint || !this.IsThreadControlled(Thread.CurrentThread))
+            {
+                // Add a scheduling point to explore interleavings between the current operation
+                // and the operation that was just scheduled.
+                this.ScheduleNextOperation(default, SchedulingPointType.ContinueWith);
+            }
+            else if (ExecutingOperation is ControlledOperation current)
+            {
+                // Defer the scheduling point until the code that posted the callback has returned,
+                // so the interleavings with the code that runs next are still explored.
+                current.HasDeferredSchedulingPoint = true;
+            }
+        }
+
+        /// <summary>
+        /// Takes the scheduling point that the operation executing on this thread deferred when
+        /// it posted a callback, if it has one.
+        /// </summary>
+        /// <remarks>
+        /// Called once control is back in rewritten code: after a controlled task completion
+        /// source completes its task, and on return from a call into code that Coyote does not
+        /// rewrite. The code that posted the callback has returned by then, and with it any lock
+        /// it held.
+        /// </remarks>
+        internal static void TakeDeferredSchedulingPoint()
+        {
+            ControlledOperation op = ExecutingOperation;
+            if (op != null && op.HasDeferredSchedulingPoint)
+            {
+                op.HasDeferredSchedulingPoint = false;
+                try
+                {
+                    op.Runtime.ScheduleNextOperation(op, SchedulingPointType.ContinueWith);
+                }
+                catch (ThreadInterruptedException)
+                {
+                    // This is the scheduling point of Post, taken later, so ignore the interruption
+                    // at the end of the test iteration as Post does, instead of throwing it through
+                    // user code, such as an async iterator, that would rethrow it on the thread pool.
+                }
+            }
         }
 
         /// <summary>
@@ -825,6 +872,9 @@ namespace Microsoft.Coyote.Runtime
                     this.PauseOperation(current);
                     return false;
                 }
+
+                // Any scheduling point explores the interleavings a deferred one was waiting for.
+                current.HasDeferredSchedulingPoint = false;
 
                 if (this.ScheduleSuppressionCount > 0 && this.LastPostponedSchedulingPoint is null &&
                     isSuppressible && current.Status is OperationStatus.Enabled)

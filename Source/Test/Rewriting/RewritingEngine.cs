@@ -161,6 +161,7 @@ namespace Microsoft.Coyote.Rewriting
             }
 
             this.Passes.AddLast(new InterAssemblyInvocationRewritingPass(assemblies, this.LogWriter));
+            this.Passes.AddLast(new DeferredSchedulingPointRewritingPass(assemblies, this.LogWriter));
             this.Passes.AddLast(new UncontrolledInvocationRewritingPass(assemblies, this.LogWriter));
 
             // Add a pass that rewrites exception handlers to make sure that any exceptions

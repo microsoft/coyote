@@ -36,7 +36,12 @@ namespace Microsoft.Coyote.Runtime
             {
                 this.Runtime?.LogWriter.LogDebug("[coyote::debug] Posting callback from thread '{0}'.",
                     Thread.CurrentThread.ManagedThreadId);
-                this.Runtime?.Schedule(() => d(state));
+                // Not a scheduling point: Post is often called by code that Coyote does not
+                // rewrite while it holds a lock, such as a System.Threading.Channels channel
+                // completing a waiting reader or writer. Switching to the posted callback there
+                // would leave the lock held by a paused operation, and the callback, or any
+                // other operation, would then block on it for real: a hang Coyote cannot see.
+                this.Runtime?.Schedule(() => d(state), isSchedulingPoint: false);
             }
             catch (ThreadInterruptedException)
             {

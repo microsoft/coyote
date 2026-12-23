@@ -134,6 +134,13 @@ namespace Microsoft.Coyote.Runtime
         internal bool IsDependencyUncontrolled;
 
         /// <summary>
+        /// True if this operation posted a callback without taking the scheduling point that
+        /// explores the interleavings between the two, because the code that posted it may hold
+        /// a lock Coyote does not see. The point is taken once that code has returned.
+        /// </summary>
+        internal bool HasDeferredSchedulingPoint;
+
+        /// <summary>
         /// True if this operation is currently paused, else false.
         /// </summary>
         internal bool IsPaused =>

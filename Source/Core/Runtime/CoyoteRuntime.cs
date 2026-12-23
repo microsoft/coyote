@@ -471,15 +471,39 @@ namespace Microsoft.Coyote.Runtime
         /// </summary>
         internal Task ScheduleDelay(TimeSpan delay, CancellationToken cancellationToken)
         {
-            if (delay.TotalMilliseconds is 0)
+            if (cancellationToken.IsCancellationRequested)
+            {
+                // As Task.Delay: a delay whose token is already canceled is canceled, whatever its length.
+                return Task.FromCanceled(cancellationToken);
+            }
+
+            // As Task.Delay, which takes the delay in whole milliseconds: a delay of less than one
+            // millisecond completes at once, and -1 millisecond is infinite.
+            long milliseconds = (long)delay.TotalMilliseconds;
+            if (milliseconds is 0)
             {
                 // If the delay is 0, then complete synchronously.
                 return Task.CompletedTask;
             }
 
-            // TODO: support cancellations during testing.
             if (this.SchedulingPolicy is SchedulingPolicy.Interleaving)
             {
+                if (milliseconds is -1)
+                {
+                    // An infinite delay never fires: it ends only when its token is canceled. Without
+                    // a token that can be canceled, nothing can end it, as in a real run.
+                    // The generic completion source, because the non-generic one is not
+                    // available on every target framework.
+                    var tcs = new TaskCompletionSource<bool>();
+                    this.RegisterKnownControlledTask(tcs.Task);
+                    if (cancellationToken.CanBeCanceled)
+                    {
+                        cancellationToken.Register(() => tcs.TrySetCanceled(cancellationToken));
+                    }
+
+                    return tcs.Task;
+                }
+
                 uint timeout = (uint)this.GetNextNondeterministicIntegerChoice((int)this.Configuration.TimeoutDelay, null, null);
                 if (timeout is 0)
                 {
@@ -487,20 +511,50 @@ namespace Microsoft.Coyote.Runtime
                     return Task.CompletedTask;
                 }
 
+                // The delay fires at a point the scheduler chooses. As with a real delay, canceling
+                // its token before that point cancels it at once, and whichever comes first wins.
+                // Cancellation is handled before the delay is scheduled, because scheduling it is a
+                // scheduling point, and the delay completes inside its own operation.
+                TaskCompletionSource<bool> delayed = null;
+                CancellationTokenRegistration registration = default;
+                int completed = 0;
+                if (cancellationToken.CanBeCanceled)
+                {
+                    delayed = new TaskCompletionSource<bool>();
+                    this.RegisterKnownControlledTask(delayed.Task);
+                    registration = cancellationToken.Register(() =>
+                    {
+                        if (Interlocked.Exchange(ref completed, 1) is 0)
+                        {
+                            delayed.TrySetCanceled(cancellationToken);
+                        }
+                    });
+                }
+
                 // TODO: cache the dummy delay action to optimize memory.
                 // TODO: figure out a good strategy for grouping delays, especially if they
                 // are shared in different contexts and not awaited immediately.
                 ControlledOperation op = this.CreateControlledOperation(group: ExecutingOperation?.Group);
-                return this.TaskFactory.StartNew(state =>
+                Task fired = this.TaskFactory.StartNew(state =>
                 {
                     var delayedOp = state as ControlledOperation;
                     delayedOp.PauseWithDelay(timeout);
                     this.ScheduleNextOperation(delayedOp, SchedulingPointType.Yield);
+                    if (delayed != null && Interlocked.Exchange(ref completed, 1) is 0)
+                    {
+                        // The cancellation callback has not started, and once it does it returns at
+                        // once, so disposing its registration cannot block on an operation that
+                        // Coyote has paused.
+                        registration.Dispose();
+                        delayed.TrySetResult(true);
+                    }
                 },
                 op,
-                cancellationToken,
+                default,
                 this.TaskFactory.CreationOptions | TaskCreationOptions.DenyChildAttach,
                 this.TaskFactory.Scheduler);
+
+                return delayed?.Task ?? fired;
             }
 
             if (!this.TryGetExecutingOperation(out ControlledOperation current))

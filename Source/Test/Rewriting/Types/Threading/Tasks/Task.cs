@@ -158,6 +158,23 @@ namespace Microsoft.Coyote.Rewriting.Types.Threading.Tasks
         }
 
         /// <summary>
+        /// Throws what <see cref="SystemTask.Delay(int, SystemCancellationToken)"/> throws for an invalid delay.
+        /// </summary>
+        /// <remarks>
+        /// Task.Delay validates the delay before it checks its token, and with a canceled token it
+        /// returns there, without starting a timer, so this throws exactly what it throws on the
+        /// framework the test runs on.
+        /// </remarks>
+        private static void ValidateDelay(int millisecondsDelay) =>
+            SystemTask.Delay(millisecondsDelay, new SystemCancellationToken(true));
+
+        /// <summary>
+        /// Throws what <see cref="SystemTask.Delay(TimeSpan, SystemCancellationToken)"/> throws for an invalid delay.
+        /// </summary>
+        private static void ValidateDelay(TimeSpan delay) =>
+            SystemTask.Delay(delay, new SystemCancellationToken(true));
+
+        /// <summary>
         /// Creates a task that completes after a time delay.
         /// </summary>
         public static SystemTask Delay(int millisecondsDelay)
@@ -168,6 +185,7 @@ namespace Microsoft.Coyote.Rewriting.Types.Threading.Tasks
                 return SystemTask.Delay(millisecondsDelay);
             }
 
+            ValidateDelay(millisecondsDelay);
             return runtime.ScheduleDelay(TimeSpan.FromMilliseconds(millisecondsDelay), default);
         }
 
@@ -182,6 +200,7 @@ namespace Microsoft.Coyote.Rewriting.Types.Threading.Tasks
                 return SystemTask.Delay(millisecondsDelay, cancellationToken);
             }
 
+            ValidateDelay(millisecondsDelay);
             return runtime.ScheduleDelay(TimeSpan.FromMilliseconds(millisecondsDelay), cancellationToken);
         }
 
@@ -196,6 +215,7 @@ namespace Microsoft.Coyote.Rewriting.Types.Threading.Tasks
                 return SystemTask.Delay(delay);
             }
 
+            ValidateDelay(delay);
             return runtime.ScheduleDelay(delay, default);
         }
 
@@ -210,6 +230,7 @@ namespace Microsoft.Coyote.Rewriting.Types.Threading.Tasks
                 return SystemTask.Delay(delay, cancellationToken);
             }
 
+            ValidateDelay(delay);
             return runtime.ScheduleDelay(delay, cancellationToken);
         }
 
@@ -233,6 +254,7 @@ namespace Microsoft.Coyote.Rewriting.Types.Threading.Tasks
                 return SystemTask.Delay(delay, timeProvider, cancellationToken);
             }
 
+            ValidateDelay(delay);
             if (!ReferenceEquals(timeProvider, TimeProvider.System))
             {
                 const string message = "Custom time providers are not supported in systematic testing.";

@@ -32,8 +32,6 @@ jobs:
           nuget-version: '6.x'
       - name: Setup .NET 11.0 SDK
         uses: actions/setup-dotnet@871f041373faaad213a635d9afb62905ec029bbb # v1.10.1
-        with:
-          dotnet-version: '11.0.100'
       - name: Setup .NET 10.0 and 8.0 runtimes
         run: ./Scripts/install-dotnet-runtimes.ps1
         shell: pwsh
@@ -90,8 +88,6 @@ jobs:
       - uses: actions/checkout@0717577d45739eb3c851188b29f50ed6c0b2194e # v2.8.0
       - name: Setup .NET 11.0 SDK
         uses: actions/setup-dotnet@871f041373faaad213a635d9afb62905ec029bbb # v1.10.1
-        with:
-          dotnet-version: '11.0.100'
       - name: Setup .NET 10.0 and 8.0 runtimes
         run: ./Scripts/install-dotnet-runtimes.ps1
         shell: pwsh

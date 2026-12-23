@@ -74,10 +74,11 @@ namespace Microsoft.Coyote.Rewriting.Types.Threading.Tasks
             // not control, so an operation waiting on it looks deadlocked. Return a controlled
             // task instead, completed by a continuation that the source posts to the controlled
             // synchronization context.
-            // The generic completion source, because the non-generic one is not available on
-            // every target framework.
-            var tcs = new SystemTasks.TaskCompletionSource<bool>();
-            runtime.RegisterKnownControlledTask(tcs.Task);
+            // The task is unwrapped from the completed task the continuation provides, so that it
+            // can be canceled with the exception of the source (see FromCanceledOrFaulted).
+            var promise = new SystemTasks.TaskCompletionSource<SystemTask>();
+            SystemTask result = SystemTasks.TaskExtensions.Unwrap(promise.Task);
+            runtime.RegisterKnownControlledTask(result);
             var awaiter = value.GetAwaiter();
             awaiter.UnsafeOnCompleted(() =>
             {
@@ -86,37 +87,43 @@ namespace Microsoft.Coyote.Rewriting.Types.Threading.Tasks
                 try
                 {
                     awaiter.GetResult();
-                    tcs.TrySetResult(true);
+                    promise.TrySetResult(SystemTask.CompletedTask);
                 }
                 catch (Exception ex)
                 {
-                    SetCanceledOrFaulted(tcs, isCanceled, ex);
+                    promise.TrySetResult(FromCanceledOrFaulted<bool>(isCanceled, ex));
                 }
             });
 
-            return tcs.Task;
+            return result;
         }
 
         /// <summary>
-        /// Completes the specified task as the BCL completes the task of a value task backed by a
+        /// Returns a task completed as the BCL completes the task of a value task backed by a
         /// source: canceled if the source reported cancellation, else faulted with the exception,
         /// even when that exception is an <see cref="OperationCanceledException"/>.
         /// </summary>
-        internal static void SetCanceledOrFaulted<TResult>(SystemTasks.TaskCompletionSource<TResult> tcs,
-            bool isCanceled, Exception exception)
+        /// <remarks>
+        /// When canceled with an <see cref="OperationCanceledException"/>, the task keeps that
+        /// exception, which awaiting it rethrows; else it is canceled with a canceled token.
+        /// </remarks>
+        internal static SystemTasks.Task<TResult> FromCanceledOrFaulted<TResult>(bool isCanceled, Exception exception)
         {
             if (!isCanceled)
             {
-                tcs.TrySetException(exception);
+                return SystemTask.FromException<TResult>(exception);
             }
-            else if (exception is OperationCanceledException oce)
+            else if (exception is OperationCanceledException)
             {
-                tcs.TrySetCanceled(oce.CancellationToken);
+                // The builder of async methods is the only public way to cancel a task with a
+                // given exception, as the BCL does.
+                var builder = System.Runtime.CompilerServices.AsyncTaskMethodBuilder<TResult>.Create();
+                SystemTasks.Task<TResult> task = builder.Task;
+                builder.SetException(exception);
+                return task;
             }
-            else
-            {
-                tcs.TrySetCanceled();
-            }
+
+            return SystemTask.FromCanceled<TResult>(new SystemCancellationToken(true));
         }
 
         /// <summary>
@@ -199,8 +206,9 @@ namespace Microsoft.Coyote.Rewriting.Types.Threading.Tasks
             }
 
             // Backed by an IValueTaskSource: see ValueTask.AsTask.
-            var tcs = new SystemTasks.TaskCompletionSource<TResult>();
-            runtime.RegisterKnownControlledTask(tcs.Task);
+            var promise = new SystemTasks.TaskCompletionSource<SystemTasks.Task<TResult>>();
+            SystemTasks.Task<TResult> result = SystemTasks.TaskExtensions.Unwrap(promise.Task);
+            runtime.RegisterKnownControlledTask(result);
             var awaiter = value.GetAwaiter();
             awaiter.UnsafeOnCompleted(() =>
             {
@@ -208,15 +216,15 @@ namespace Microsoft.Coyote.Rewriting.Types.Threading.Tasks
                 bool isCanceled = value.IsCanceled;
                 try
                 {
-                    tcs.TrySetResult(awaiter.GetResult());
+                    promise.TrySetResult(SystemTask.FromResult(awaiter.GetResult()));
                 }
                 catch (Exception ex)
                 {
-                    ValueTask.SetCanceledOrFaulted(tcs, isCanceled, ex);
+                    promise.TrySetResult(ValueTask.FromCanceledOrFaulted<TResult>(isCanceled, ex));
                 }
             });
 
-            return tcs.Task;
+            return result;
         }
 
         /// <summary>

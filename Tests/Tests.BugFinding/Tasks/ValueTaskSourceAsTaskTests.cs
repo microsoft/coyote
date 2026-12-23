@@ -96,36 +96,55 @@ namespace Microsoft.Coyote.BugFinding.Tests
         }
 
         [Theory(Timeout = 10000)]
-        [InlineData(ValueTaskSourceStatus.Faulted, true, TaskStatus.Faulted)]
-        [InlineData(ValueTaskSourceStatus.Faulted, false, TaskStatus.Faulted)]
-        [InlineData(ValueTaskSourceStatus.Canceled, true, TaskStatus.Canceled)]
-        [InlineData(ValueTaskSourceStatus.Canceled, false, TaskStatus.Canceled)]
+        [InlineData(ValueTaskSourceStatus.Faulted, true, TaskStatus.Faulted, false)]
+        [InlineData(ValueTaskSourceStatus.Faulted, false, TaskStatus.Faulted, false)]
+        [InlineData(ValueTaskSourceStatus.Canceled, true, TaskStatus.Canceled, false)]
+        [InlineData(ValueTaskSourceStatus.Canceled, false, TaskStatus.Canceled, false)]
+        [InlineData(ValueTaskSourceStatus.Faulted, true, TaskStatus.Faulted, true)]
+        [InlineData(ValueTaskSourceStatus.Faulted, false, TaskStatus.Faulted, true)]
+        [InlineData(ValueTaskSourceStatus.Canceled, true, TaskStatus.Canceled, true)]
+        [InlineData(ValueTaskSourceStatus.Canceled, false, TaskStatus.Canceled, true)]
         public void TestAsTaskTakesItsStatusFromTheSource(ValueTaskSourceStatus status,
-            bool throwsCanceledException, TaskStatus expected)
+            bool throwsCanceledException, TaskStatus expected, bool isGeneric)
         {
             this.Test(async () =>
             {
                 // As the BCL: the status the source reports decides whether the task is canceled
                 // or faulted, not the type of the exception it throws.
                 var source = new StatusSource();
-                Task task = source.Task.AsTask();
+                Task task = isGeneric ? source.GenericTask.AsTask() : source.Task.AsTask();
+                Exception error = throwsCanceledException ?
+                    new OperationCanceledException() : new InvalidOperationException();
                 Task completer = Task.Run(async () =>
                 {
                     await Task.Yield();
-                    source.Complete(status, throwsCanceledException ?
-                        new OperationCanceledException() : new InvalidOperationException());
+                    source.Complete(status, error);
                 });
 
                 await completer;
+                Exception thrown = null;
                 try
                 {
                     await task;
                 }
-                catch (Exception)
+                catch (Exception ex)
                 {
+                    thrown = ex;
                 }
 
                 Specification.Assert(task.Status == expected, "The task is {0} instead of {1}.", task.Status, expected);
+                if (status is ValueTaskSourceStatus.Canceled && !throwsCanceledException)
+                {
+                    // As the BCL: canceled with a canceled token.
+                    Specification.Assert(thrown is OperationCanceledException oce && oce.CancellationToken.IsCancellationRequested,
+                        "The task threw {0} instead of a cancellation with a canceled token.", thrown);
+                }
+                else
+                {
+                    // As the BCL: awaiting the task rethrows the exception of the source, even when
+                    // the task is canceled.
+                    Specification.Assert(ReferenceEquals(thrown, error), "The task threw {0} instead of {1}.", thrown, error);
+                }
             },
             configuration: this.GetConfiguration().WithTestingIterations(100));
         }
@@ -133,9 +152,9 @@ namespace Microsoft.Coyote.BugFinding.Tests
         /// <summary>
         /// A source that reports the status it is given, whatever exception it throws.
         /// </summary>
-        private sealed class StatusSource : IValueTaskSource
+        private sealed class StatusSource : IValueTaskSource, IValueTaskSource<int>
         {
-            private ManualResetValueTaskSourceCore<bool> core = new ManualResetValueTaskSourceCore<bool>
+            private ManualResetValueTaskSourceCore<int> core = new ManualResetValueTaskSourceCore<int>
             {
                 RunContinuationsAsynchronously = true
             };
@@ -143,6 +162,8 @@ namespace Microsoft.Coyote.BugFinding.Tests
             private ValueTaskSourceStatus status;
 
             internal ValueTask Task => new ValueTask(this, this.core.Version);
+
+            internal ValueTask<int> GenericTask => new ValueTask<int>(this, this.core.Version);
 
             internal void Complete(ValueTaskSourceStatus status, Exception error)
             {
@@ -153,7 +174,9 @@ namespace Microsoft.Coyote.BugFinding.Tests
             public ValueTaskSourceStatus GetStatus(short token) =>
                 this.core.GetStatus(token) is ValueTaskSourceStatus.Pending ? ValueTaskSourceStatus.Pending : this.status;
 
-            public void GetResult(short token) => this.core.GetResult(token);
+            public int GetResult(short token) => this.core.GetResult(token);
+
+            void IValueTaskSource.GetResult(short token) => this.core.GetResult(token);
 
             public void OnCompleted(Action<object> continuation, object state, short token,
                 ValueTaskSourceOnCompletedFlags flags) =>

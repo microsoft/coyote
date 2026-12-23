@@ -33,6 +33,19 @@ namespace Microsoft.Coyote.BugFinding.Tests
             }
         }
 
+        private static string GetDelayParamName(Func<Task> delay)
+        {
+            try
+            {
+                delay();
+                return null;
+            }
+            catch (ArgumentOutOfRangeException ex)
+            {
+                return ex.ParamName;
+            }
+        }
+
         [Fact(Timeout = 10000)]
         public void TestDelayWithCanceledToken()
         {
@@ -55,6 +68,58 @@ namespace Microsoft.Coyote.BugFinding.Tests
                 cts.Cancel();
                 bool canceled = await IsCanceledAsync(Task.Delay(0, cts.Token));
                 Specification.Assert(canceled, "The delay was not canceled.");
+            },
+            configuration: this.GetConfiguration().WithTestingIterations(100));
+        }
+
+        [Fact(Timeout = 10000)]
+        public void TestInvalidDelayWithCanceledTokenThrows()
+        {
+            this.Test(() =>
+            {
+                using var cts = new CancellationTokenSource();
+                cts.Cancel();
+
+                // As Task.Delay, which validates the delay before it checks its token.
+                Specification.Assert(GetDelayParamName(() => Task.Delay(-2, cts.Token)) is "millisecondsDelay",
+                    "An invalid delay in milliseconds was not rejected.");
+                Specification.Assert(GetDelayParamName(() => Task.Delay(TimeSpan.FromMilliseconds(-2), cts.Token)) is "delay",
+                    "An invalid delay was not rejected.");
+            },
+            configuration: this.GetConfiguration().WithTestingIterations(10));
+        }
+
+        [Fact(Timeout = 10000)]
+        public void TestSubMillisecondDelayCompletesAtOnce()
+        {
+            this.Test(() =>
+            {
+                // As Task.Delay, which takes the delay in whole milliseconds.
+                Task delay = Task.Delay(TimeSpan.FromTicks(5000));
+                Specification.Assert(delay.IsCompleted, "A delay of less than one millisecond is pending.");
+            },
+            configuration: this.GetConfiguration().WithTestingIterations(10));
+        }
+
+        [Fact(Timeout = 10000)]
+        public void TestNegativeSubMillisecondDelayIsInfinite()
+        {
+            this.Test(async () =>
+            {
+                // As Task.Delay, which truncates the delay to -1 millisecond, the infinite timeout.
+                using var cts = new CancellationTokenSource();
+                Task delay = Task.Delay(TimeSpan.FromTicks(-15000), cts.Token);
+                Task work = Task.Run(async () =>
+                {
+                    await Task.Yield();
+                    await Task.Delay(1);
+                });
+
+                await work;
+                Specification.Assert(!delay.IsCompleted, "The infinite delay ended without being canceled.");
+                cts.Cancel();
+                bool canceled = await IsCanceledAsync(delay);
+                Specification.Assert(canceled, "The infinite delay was not canceled.");
             },
             configuration: this.GetConfiguration().WithTestingIterations(100));
         }

@@ -83,13 +83,13 @@ namespace Microsoft.Coyote.Runtime.CompilerServices
         /// Sets the action to perform when the controlled value task completes.
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void OnCompleted(Action continuation) => this.Awaiter.OnCompleted(continuation);
+        public void OnCompleted(Action continuation) => this.Awaiter.OnCompleted(TaskServices.GuardContinuation(this.Runtime, continuation));
 
         /// <summary>
         /// Schedules the continuation action that is invoked when the controlled value task completes.
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void UnsafeOnCompleted(Action continuation) => this.Awaiter.UnsafeOnCompleted(continuation);
+        public void UnsafeOnCompleted(Action continuation) => this.Awaiter.UnsafeOnCompleted(TaskServices.GuardContinuation(this.Runtime, continuation));
 
         /// <summary>
         /// Wraps the specified value task awaiter.
@@ -212,12 +212,12 @@ namespace Microsoft.Coyote.Runtime.CompilerServices
         /// Sets the action to perform when the controlled value task completes.
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void OnCompleted(Action continuation) => this.Awaiter.OnCompleted(continuation);
+        public void OnCompleted(Action continuation) => this.Awaiter.OnCompleted(TaskServices.GuardContinuation(this.Runtime, continuation));
 
         /// <summary>
         /// Schedules the continuation action that is invoked when the controlled value task completes.
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void UnsafeOnCompleted(Action continuation) => this.Awaiter.UnsafeOnCompleted(continuation);
+        public void UnsafeOnCompleted(Action continuation) => this.Awaiter.UnsafeOnCompleted(TaskServices.GuardContinuation(this.Runtime, continuation));
     }
 }

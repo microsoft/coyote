@@ -212,7 +212,8 @@ namespace Microsoft.Coyote.Rewriting
                 method.DeclaringType.FullName == Types.NameCache.Lock && method.HasThis;
 #endif
             if (this.TryRewriteMethodReference(method, out MethodReference newMethod, preserveBinding && !isClosedLockDelegate,
-                isMethodToken: instruction.OpCode == OpCodes.Ldtoken) &&
+                isMethodToken: instruction.OpCode == OpCodes.Ldtoken,
+                isNonvirtualCall: instruction.OpCode == OpCodes.Call) &&
                 this.TryResolve(newMethod, out MethodDefinition resolvedMethod) &&
                 (!preserveBinding || isClosedLockDelegate || method.HasThis == newMethod.HasThis))
             {
@@ -317,14 +318,15 @@ namespace Microsoft.Coyote.Rewriting
         /// Tries to rewrite the specified <see cref="MethodReference"/>.
         /// </summary>
         private bool TryRewriteMethodReference(MethodReference method, out MethodReference result,
-            bool preserveInstanceBinding = false, bool isMethodToken = false) =>
-            this.TryRewriteMethodReference(method, null, out result, preserveInstanceBinding, isMethodToken);
+            bool preserveInstanceBinding = false, bool isMethodToken = false, bool isNonvirtualCall = false) =>
+            this.TryRewriteMethodReference(method, null, out result, preserveInstanceBinding, isMethodToken,
+                isNonvirtualCall);
 
         /// <summary>
         /// Tries to rewrite the specified <see cref="MethodReference"/>.
         /// </summary>
         private bool TryRewriteMethodReference(MethodReference method, string matchName, out MethodReference result,
-            bool preserveInstanceBinding = false, bool isMethodToken = false)
+            bool preserveInstanceBinding = false, bool isMethodToken = false, bool isNonvirtualCall = false)
         {
             result = method;
             TypeDefinition resolvedDeclaringType = method.DeclaringType.Resolve();
@@ -402,6 +404,10 @@ namespace Microsoft.Coyote.Rewriting
 
                 isRewritten = true;
             }
+
+            // Preserve nonvirtual calls to overridable instance methods, because a static replacement can
+            // dispatch virtually back into the override.
+            preserveInstanceBinding |= isNonvirtualCall && resolvedMethod.IsVirtual && !resolvedMethod.IsFinal;
 
             // Method handles, bound delegates and base-constructor calls must retain instance binding.
             // Generic method tokens must also agree with their separately emitted type handles.

@@ -162,5 +162,71 @@ namespace Microsoft.Coyote.BugFinding.Tests.ConcurrentCollections
             expectedError: "Count is 0 instead of 1.",
             replay: true);
         }
+
+        [SuppressMessage("Usage", "xUnit1031:Do not use blocking task operations in test method", Justification = "This test covers the rewriting of Task-using code. The test does not actually execute the tasks as a normal xUnit test would, so the flagged operation is intentional.")]
+        [Fact(Timeout = 5000)]
+        public void TestConcurrentDictionaryBaseCallWithRaceCondition()
+        {
+            this.TestWithError(() =>
+            {
+                var concurrentDictionary = new HidingConcurrentDictionary();
+
+                var t1 = Task.Run(() =>
+                {
+                    concurrentDictionary.TryAdd(1, true);
+                    var count = concurrentDictionary.Count;
+                    Specification.Assert(count is 1, "Count is {0} instead of 1.", count);
+                });
+
+                var t2 = Task.Run(() =>
+                {
+                    concurrentDictionary.Clear();
+                });
+
+                Task.WaitAll(t1, t2);
+            },
+            configuration: this.GetConfiguration().WithTestingIterations(100),
+            expectedError: "Count is 0 instead of 1.",
+            replay: true);
+        }
+
+        [SuppressMessage("Usage", "xUnit1031:Do not use blocking task operations in test method", Justification = "This test covers the rewriting of Task-using code. The test does not actually execute the tasks as a normal xUnit test would, so the flagged operation is intentional.")]
+        [Fact(Timeout = 5000)]
+        public void TestConcurrentDictionaryNonvirtualBaseCallWithRaceCondition()
+        {
+            this.TestWithError(() =>
+            {
+                int value = 0;
+                var concurrentDictionary = new HidingConcurrentDictionary();
+
+                var t1 = Task.Run(() =>
+                {
+                    value = 1;
+                    concurrentDictionary.TryAdd(1, true);
+                    Specification.Assert(value is 1, "Value is {0} instead of 1.", value);
+                });
+
+                var t2 = Task.Run(() =>
+                {
+                    value = 2;
+                });
+
+                Task.WaitAll(t1, t2);
+            },
+            configuration: this.GetConfiguration().WithTestingIterations(100),
+            expectedError: "Value is 2 instead of 1.",
+            replay: true);
+        }
+
+        /// <summary>
+        /// Hides members with base calls to methods that cannot be overridden: the getter of Count is final and
+        /// TryAdd is not virtual. Both calls must stay controlled.
+        /// </summary>
+        private sealed class HidingConcurrentDictionary : ConcurrentDictionary<int, bool>
+        {
+            public new int Count => base.Count;
+
+            public new bool TryAdd(int key, bool value) => base.TryAdd(key, value);
+        }
     }
 }
